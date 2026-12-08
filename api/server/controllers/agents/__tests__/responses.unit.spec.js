@@ -424,6 +424,9 @@ jest.mock('@librechat/api', () => ({
     usage: { inputTokens: 100, outputTokens: 50, reasoningTokens: 0, cachedTokens: 0 },
   }),
   setupStreamingResponse: jest.fn(),
+  startSseKeepalive: jest.fn(),
+  resolveStreamKeepaliveMs: (...args) =>
+    jest.requireActual('@librechat/api').resolveStreamKeepaliveMs(...args),
   emitResponseInProgress: jest.fn(),
   convertInputToMessages: jest.fn().mockReturnValue([]),
   validateResponseRequest: jest.fn().mockReturnValue({
@@ -2868,6 +2871,26 @@ describe('createResponse controller', () => {
           context: 'message',
         }),
       );
+    });
+
+    it('keeps the stream alive at the configured interval while it runs', async () => {
+      const api = require('@librechat/api');
+      req.config.endpoints = { agents: { streamKeepaliveIntervalMs: 10_000 } };
+
+      await createResponse(req, res);
+
+      expect(api.setupStreamingResponse).toHaveBeenCalledWith(res);
+      expect(api.startSseKeepalive).toHaveBeenCalledTimes(1);
+      expect(api.startSseKeepalive).toHaveBeenCalledWith(res, 10_000);
+    });
+
+    it('keeps the stream alive at the default interval when none is configured', async () => {
+      const api = require('@librechat/api');
+      const { DEFAULT_STREAM_KEEPALIVE_INTERVAL_MS } = require('librechat-data-provider');
+
+      await createResponse(req, res);
+
+      expect(api.startSseKeepalive).toHaveBeenCalledWith(res, DEFAULT_STREAM_KEEPALIVE_INTERVAL_MS);
     });
   });
 

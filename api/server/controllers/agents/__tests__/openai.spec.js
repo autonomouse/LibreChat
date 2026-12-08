@@ -175,6 +175,9 @@ jest.mock('@librechat/agents', () => ({
 }));
 
 jest.mock('@librechat/api', () => ({
+  startSseKeepalive: jest.fn(),
+  resolveStreamKeepaliveMs: (...args) =>
+    jest.requireActual('@librechat/api').resolveStreamKeepaliveMs(...args),
   createFileProvisionRecovery: () =>
     jest.requireActual('@librechat/api').createFileProvisionRecovery(),
   getAgentErrorMetadata: (...args) =>
@@ -954,6 +957,29 @@ describe('OpenAIChatCompletionController', () => {
       mockCompletionUsage,
       true,
     );
+  });
+
+  it('streams uncompressed and keeps the stream alive while it runs', async () => {
+    const api = require('@librechat/api');
+    api.validateRequest.mockReturnValueOnce({
+      request: { model: 'agent-123', messages: [], stream: true },
+    });
+    req.config.endpoints = { agents: { streamKeepaliveIntervalMs: 10_000 } };
+
+    await OpenAIChatCompletionController(req, res);
+
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Encoding', 'identity');
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-cache, no-transform');
+    expect(api.startSseKeepalive).toHaveBeenCalledTimes(1);
+    expect(api.startSseKeepalive).toHaveBeenCalledWith(res, 10_000);
+  });
+
+  it('starts no keepalive for a non-streaming request', async () => {
+    const api = require('@librechat/api');
+
+    await OpenAIChatCompletionController(req, res);
+
+    expect(api.startSseKeepalive).not.toHaveBeenCalled();
   });
 
   it('validates handoff agents through a loader that reads only their own provider models', async () => {

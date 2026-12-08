@@ -12,12 +12,31 @@ import {
   validateResponseRequest,
   createResponseContext,
   buildResponsesUsage,
+  setupStreamingResponse,
 } from '../service';
 import { clientToolDeferralContent, createClientToolExecuteHandler } from '../clientTools';
 import { extractMessageContent } from '~/protection/adapters/messages';
 import { buildResponse, createResponseTracker } from '../handlers';
 import { createResponseAccountingCollector } from '../accounting';
 import { buildRunToolSet } from '~/agents/tools';
+
+describe('setupStreamingResponse', () => {
+  it('sends an uncompressed event stream, so no gzip buffer holds events back', () => {
+    const headers = new Map<string, string>();
+    const res = {
+      setHeader: jest.fn((name: string, value: string) => headers.set(name, value)),
+      flushHeaders: jest.fn(),
+    } as unknown as ServerResponse;
+
+    setupStreamingResponse(res);
+
+    expect(headers.get('Content-Type')).toBe('text/event-stream');
+    expect(headers.get('Content-Encoding')).toBe('identity');
+    expect(headers.get('Cache-Control')).toBe('no-cache, no-transform');
+    expect(headers.get('X-Accel-Buffering')).toBe('no');
+    expect(res.flushHeaders).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('response usage aggregation', () => {
   const context: ResponseContext = {

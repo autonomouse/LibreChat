@@ -100,6 +100,8 @@ const {
   isTemporaryTurn,
   getModelEndUsage,
   hasEntityEmbeddings,
+  startSseKeepalive,
+  resolveStreamKeepaliveMs,
 } = require('@librechat/api');
 const {
   createResponsesToolEndCallback,
@@ -1063,6 +1065,9 @@ const executeResponse = async (envelope, { req, res }) => {
       // Set up response for streaming
       if (actuallyStreaming) {
         setupStreamingResponse(res);
+        /* A tool can run for minutes with no event to send; a comment frame keeps
+           idle-timeout proxies from closing the stream underneath the client. */
+        startSseKeepalive(res, resolveStreamKeepaliveMs(appConfig?.endpoints?.agents));
 
         // Create handler config
         const handlerConfig = {

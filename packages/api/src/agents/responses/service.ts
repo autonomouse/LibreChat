@@ -627,11 +627,15 @@ export function createResponseContext(
  * ============================================================================= */
 
 /**
- * Set up streaming response headers
+ * Set up streaming response headers. `identity` and `no-transform` keep the compression
+ * middleware (and any proxy) from compressing the stream: gzip holds events back until its
+ * buffer fills or the response ends, so a client behind an idle-timeout proxy would see
+ * nothing until the answer finished, or be cut off first. The chat stream sets the same.
  */
 export function setupStreamingResponse(res: ServerResponse): void {
+  res.setHeader('Content-Encoding', 'identity');
   res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
