@@ -79,6 +79,8 @@ const {
   isTemporaryTurn,
   getModelEndUsage,
   hasEntityEmbeddings,
+  startSseKeepalive,
+  resolveStreamKeepaliveMs,
 } = require('@librechat/api');
 const {
   buildSummarizationHandlers,
@@ -836,11 +838,15 @@ const executeOpenAIChatCompletion = async (envelope, { req, res }) => {
       const aggregator = isStreaming ? null : createOpenAIContentAggregator();
       // Set up response for streaming
       if (isStreaming) {
+        /* `identity` and `no-transform` keep the stream uncompressed, so events are not
+           held in a gzip buffer; the keepalive covers tools that run with nothing to send. */
+        res.setHeader('Content-Encoding', 'identity');
         res.setHeader('Content-Type', 'text/event-stream');
-        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('X-Accel-Buffering', 'no');
         res.flushHeaders();
+        startSseKeepalive(res, resolveStreamKeepaliveMs(appConfig?.endpoints?.agents));
 
         // Send initial chunk with role
         const initialChunk = createChunk(context, { role: 'assistant' });
