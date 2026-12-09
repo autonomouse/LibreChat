@@ -92,8 +92,10 @@ export default function BridgedAppFrame({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          // The dialog has no persistent trigger. Return focus to the host View control.
-          (openButtonRef.current ?? closeButtonRef.current)?.focus();
+          // The dialog has no persistent trigger. Return focus to the host View control,
+          // without scrolling to it: an approved message has just started a turn, and the
+          // thread was moved to that turn's message, which focusing the control would undo.
+          (openButtonRef.current ?? closeButtonRef.current)?.focus({ preventScroll: true });
         }}
       />
     </>
