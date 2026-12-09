@@ -276,6 +276,37 @@ describe('MCPAppViews', () => {
     unrelated.remove();
   });
 
+  it('returns focus to the App control after an approved message without scrolling to it', async () => {
+    const attachments = [
+      attachment({ toolCallId: 'approve', agentId: 'agent', stepId: 'step' }, [app({})]),
+    ];
+    const view = render(
+      <MCPAppsPolicyProvider startupConfig={enabledConfig} ready userId="user-1">
+        <MCPAppViews attachments={attachments} />
+      </MCPAppsPolicyProvider>,
+    );
+    fireEvent.click(view.getByRole('button', { name: /com_ui_mcp_app_open_named/ }));
+    await waitForBridges(1);
+    const close = view.getByRole('button', { name: /com_ui_mcp_app_close_named/ });
+    const focus = jest.spyOn(close, 'focus');
+
+    let allowed!: Promise<boolean>;
+    act(() => {
+      allowed = mockUseAppBridge.mock.calls.at(-1)![0].onRequestAction!(
+        { kind: 'message', serverName: 'demo', text: 'Trace the mechanism.' },
+        new AbortController().signal,
+      );
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_mcp_app_send_message' }));
+    });
+    await expect(allowed).resolves.toBe(true);
+    /** The approved message starts a turn and the thread moves to it; scrolling back to the
+     *  control that took focus would undo that. */
+    await waitFor(() => expect(close).toHaveFocus());
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
   it('does not reserve capacity or mount a bridge for a read-only URI-only App', async () => {
     const config = {
       mcpApps: { enabled: true, legacyHtmlEnabled: true, maxActiveViews: 1 },
