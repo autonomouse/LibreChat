@@ -2749,6 +2749,19 @@ export const modelListEndpointSchema = baseEndpointSchema.merge(
   }),
 );
 
+/**
+ * The native OpenAI endpoint: a model list, plus `addParams` and `dropParams`
+ * as Azure groups and custom endpoints take them. They let a deployment set
+ * request options the agent's parameters can't carry, such as `zdrEnabled`,
+ * which has the Responses API send `store: false` so OpenAI keeps no copy.
+ */
+export const openAIEndpointSchema = modelListEndpointSchema.merge(
+  z.object({
+    addParams: addParamsSchema.optional(),
+    dropParams: z.array(z.string()).optional(),
+  }),
+);
+
 export const anthropicEndpointSchema = baseEndpointSchema.merge(
   z.object({
     /** Vertex AI configuration for running Anthropic models on Google Cloud */
@@ -5033,7 +5046,7 @@ export const configSchema = z.object({
        * endpoint > a custom endpoint's own config.
        */
       all: baseEndpointSchema.omit({ baseURL: true }).optional(),
-      [EModelEndpoint.openAI]: modelListEndpointSchema.optional(),
+      [EModelEndpoint.openAI]: openAIEndpointSchema.optional(),
       [EModelEndpoint.google]: modelListEndpointSchema.optional(),
       [EModelEndpoint.anthropic]: anthropicEndpointSchema.optional(),
       [EModelEndpoint.azureOpenAI]: azureEndpointSchema.optional(),
