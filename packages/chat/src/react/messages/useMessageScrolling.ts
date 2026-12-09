@@ -48,6 +48,10 @@ const resizeFollowThreshold = 120;
 /** How long a glide is given to land before per-frame following resumes. */
 const glideTimeout = 700;
 
+/** How long the glide to an anchored turn is given to land before it is placed outright. It
+ *  can cross a whole thread, from a panel high above the sent message, so it gets longer. */
+const anchorGlideTimeout = 1500;
+
 /** Arriving counts from further out than leaving does, because while an answer
  *  streams the end is a moving target: it recedes between the reader's last
  *  wheel tick and the frame that measures it, so someone scrolling all the way
@@ -122,6 +126,12 @@ export default function useMessageScrolling({
    *  themselves and the placement is no longer being kept. */
   const anchorTopRef = useRef<number | null>(null);
   const anchorConversationRef = useRef<string | null>(null);
+  /** Whether the thread is gliding to where an anchored turn is placed. Its scroll events are
+   *  the glide's, not the reader's, so they must not end the hold. */
+  const isAnchorGlidingRef = useRef(false);
+  /** Raised when the reader takes the thread during that glide, so it lands where they left it. */
+  const anchorGlideInterruptedRef = useRef(false);
+  const anchorGlideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const getIsNearBottom = useCallback(() => {
     const scrollEl = scrollableRef.current;
@@ -175,6 +185,7 @@ export default function useMessageScrolling({
     sentRowRef.current = null;
     anchorTopRef.current = null;
     anchorConversationRef.current = null;
+    anchorGlideInterruptedRef.current = true;
     if (contentRef.current) {
       contentRef.current.style.minHeight = '';
     }
@@ -192,9 +203,13 @@ export default function useMessageScrolling({
    * restored, and only while the thread is still exactly where it was put: when the layout
    * above the sent message shifts, or the viewport grows and the browser clamps the thread.
    * A thread found anywhere else was moved by the reader, who keeps it from then on.
+   *
+   * `glide` makes the placement travel there smoothly rather than jump, when the reader has not
+   * asked for reduced motion. The send can come from far up the thread (an App's message,
+   * approved from a panel), and a jump there reads as being thrown somewhere else.
    */
   const settleAnchor = useCallback(
-    (place = false) => {
+    (place = false, glide = false) => {
       const scrollEl = scrollableRef.current;
       const contentEl = contentRef.current;
       if (!scrollEl || !contentEl || !isAnchoredRef.current) {
@@ -222,6 +237,51 @@ export default function useMessageScrolling({
       );
       contentEl.style.minHeight = `${Math.ceil(target + scrollEl.clientHeight - contentStart)}px`;
 
+      /** Mid-glide the thread is between where it was and where it is going, which is neither
+       *  the reader moving it nor a placement to restore. The landing settles it. */
+      if (isAnchorGlidingRef.current && !place) {
+        return;
+      }
+
+      if (
+        place &&
+        glide &&
+        Math.abs(top - target) >= 1 &&
+        typeof scrollEl.scrollTo === 'function' &&
+        !prefersReducedMotion()
+      ) {
+        isAnchorGlidingRef.current = true;
+        anchorGlideInterruptedRef.current = false;
+        anchorTopRef.current = target;
+        if (anchorGlideTimerRef.current != null) {
+          clearTimeout(anchorGlideTimerRef.current);
+        }
+        const land = () => {
+          scrollEl.removeEventListener('scrollend', land);
+          if (anchorGlideTimerRef.current != null) {
+            clearTimeout(anchorGlideTimerRef.current);
+            anchorGlideTimerRef.current = null;
+          }
+          if (!isAnchorGlidingRef.current) {
+            return;
+          }
+          isAnchorGlidingRef.current = false;
+          lastScrollTopRef.current = scrollEl.scrollTop;
+          /** The reader took the thread on the way, or left the conversation: theirs. */
+          if (anchorGlideInterruptedRef.current || !isAnchoredRef.current) {
+            anchorTopRef.current = null;
+            isNearBottomRef.current = getIsNearBottom();
+            return;
+          }
+          /** The layout above may have shifted during the trip; put the message exactly. */
+          settleAnchorRef.current(true);
+        };
+        scrollEl.addEventListener('scrollend', land, { once: true });
+        anchorGlideTimerRef.current = setTimeout(land, anchorGlideTimeout);
+        scrollEl.scrollTo({ top: target, behavior: 'smooth' });
+        return;
+      }
+
       if (!place) {
         const held = anchorTopRef.current;
         if (held == null) {
@@ -245,11 +305,19 @@ export default function useMessageScrolling({
     },
     [getIsNearBottom],
   );
+  /** The glide's landing runs after the render that started it; it calls the current one. */
+  const settleAnchorRef = useRef(settleAnchor);
+  settleAnchorRef.current = settleAnchor;
 
   const debouncedHandleScroll = useCallback(() => {
     const scrollEl = scrollableRef.current;
     isNearBottomRef.current = getIsNearBottom();
     if (!scrollEl) {
+      return;
+    }
+
+    /** The glide to an anchored turn moves the thread itself; its landing takes the sample. */
+    if (isAnchorGlidingRef.current) {
       return;
     }
 
@@ -307,6 +375,7 @@ export default function useMessageScrolling({
   }, [anchorResumeOnScroll, anchorTurn, distanceFromEnd, getIsNearBottom, setAbortScroll]);
 
   const scrollCallback = () => {
+    anchorGlideInterruptedRef.current = true;
     reconcileMessageContentLayout(scrollableRef.current);
     isNearBottomRef.current = true;
     isStuckRef.current = true;
@@ -516,6 +585,10 @@ export default function useMessageScrolling({
      *  to the newest word leaves the ride vetoed with nothing left to lift it.
      *  Scrolling down is never an intent to abandon the stream. */
     const onWheel = (event: WheelEvent) => {
+      /** Any wheel during the glide to an anchored turn is the reader taking the thread. */
+      if (isAnchorGlidingRef.current) {
+        anchorGlideInterruptedRef.current = true;
+      }
       if (event.deltaY < 0) {
         isStuckRef.current = false;
         glideInterruptedRef.current = true;
@@ -538,6 +611,9 @@ export default function useMessageScrolling({
     () => () => {
       if (glideTimerRef.current != null) {
         clearTimeout(glideTimerRef.current);
+      }
+      if (anchorGlideTimerRef.current != null) {
+        clearTimeout(anchorGlideTimerRef.current);
       }
     },
     [],
@@ -567,7 +643,7 @@ export default function useMessageScrolling({
         isAnchoredRef.current = true;
         sentRowRef.current = null;
         anchorConversationRef.current = conversationId ?? null;
-        settleAnchor(true);
+        settleAnchor(true, true);
         return;
       }
       if (isSubmitting) {

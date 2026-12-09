@@ -926,6 +926,80 @@ describe('useMessageScrolling anchored turn', () => {
     expect(screen.getByTestId('content').style.minHeight).toBe('1400px');
   });
 
+  /** A send whose browser can scroll smoothly, as a real one can. */
+  function sendGliding() {
+    const view = render(anchored({ isSubmitting: false }));
+    const laidOut = layOut({ sentOffset: 800, scrollHeight: 900 });
+    const scrollTo = jest.fn();
+    (laidOut.scrollable as unknown as { scrollTo: jest.Mock }).scrollTo = scrollTo;
+    laidOut.scrollable.scrollTop = 300;
+    view.rerender(anchored());
+    return { view, scrollTo, ...laidOut };
+  }
+
+  const land = (scrollable: HTMLElement) =>
+    act(() => {
+      fireEvent(scrollable, new Event('scrollend'));
+    });
+
+  it('glides to the sent message rather than jumping there', () => {
+    const { scrollable, scrollTo } = sendGliding();
+
+    expect(scrollTo).toHaveBeenCalledWith({ top: 800, behavior: 'smooth' });
+    /** The room is reserved before the trip, so the target can be reached. */
+    expect(screen.getByTestId('content').style.minHeight).toBe('1400px');
+    scrollable.scrollTop = 800;
+    land(scrollable);
+    expect(scrollable.scrollTop).toBe(800);
+  });
+
+  it('keeps the hold through the glide and lands on a message the layout moved', () => {
+    const { view, scrollable, layout } = sendGliding();
+
+    /** Mid-trip: the glide's own scroll events and the response streaming in. */
+    scrollable.scrollTop = 550;
+    fireEvent.scroll(scrollable);
+    layout.scrollHeight = 3000;
+    view.rerender(anchored({}, [{ ...message }]));
+    resize();
+    expect(scrollable.scrollTop).toBe(550);
+
+    layout.sentOffset = 900;
+    scrollable.scrollTop = 800;
+    land(scrollable);
+    expect(scrollable.scrollTop).toBe(900);
+
+    /** Still held after landing. */
+    layout.sentOffset = 950;
+    resize();
+    expect(scrollable.scrollTop).toBe(950);
+  });
+
+  it('leaves a reader who scrolls during the glide where they went', () => {
+    const { scrollable, layout } = sendGliding();
+
+    fireEvent.wheel(scrollable, { deltaY: -100 });
+    scrollable.scrollTop = 450;
+    land(scrollable);
+    expect(scrollable.scrollTop).toBe(450);
+
+    layout.sentOffset = 950;
+    resize();
+    expect(scrollable.scrollTop).toBe(450);
+  });
+
+  it('jumps to the sent message when the reader prefers reduced motion', () => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = jest.fn(() => ({ matches: true }) as MediaQueryList);
+    try {
+      const { scrollable, scrollTo } = sendGliding();
+      expect(scrollTo).not.toHaveBeenCalled();
+      expect(scrollable.scrollTop).toBe(800);
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
   it('follows the response as before when the turn is not anchored', () => {
     const view = render(anchored({ isSubmitting: false, anchorTurn: false }));
     const { scrollable } = layOut({ sentOffset: 800, scrollHeight: 900 });
